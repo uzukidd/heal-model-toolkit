@@ -8,14 +8,18 @@ A toolkit for training, fine-tuning, and exporting models with Horizon HEAL. The
 
 2. Configure Heal according to the instructions in `Heal/README.md`.
 
-3. Prepare the nuScenes dataset for calibration and place it in `data/nuscenes`.
+3. Install the OE development toolkit properly.
+
+4. Fetch the checkpoints by running `git clone git@hf.co:OpenExplorer/bevfusion_pointpillar_henet_multisensor_multitask`.
+
+5. Prepare the nuScenes dataset for calibration and place it in `data/nuscenes`.
 
 ## Usage
 
 ### FP32 inference and timing
 
 ```bash
-bash scripts/run_bevfusion_float.sh --warmup 2 --runs 10
+bash scripts/run_bevfusion_float.sh --conda-env heal --warmup 2 --runs 10
 # Add --visualize for a PNG preview. Add --samples PATH for a different demo frame.
 ```
 
@@ -23,10 +27,10 @@ bash scripts/run_bevfusion_float.sh --warmup 2 --runs 10
 
 ```bash
 # Confirm that 100 complete calibration frames are available without loading the model.
-bash scripts/compile_bevfusion_s600.sh --check-data --calibration-frames 100
+bash scripts/compile_bevfusion_s600.sh --conda-env heal --check-data --calibration-frames 100
 
 # Calibrate and build a nash-p HBM. Choose a new or empty directory for each build.
-bash scripts/compile_bevfusion_s600.sh --calibration-frames 100 \
+bash scripts/compile_bevfusion_s600.sh --conda-env heal --calibration-frames 100 \
   --format both --output outputs/bevfusion_s600_100
 ```
 
@@ -78,7 +82,9 @@ bash scripts/compile_bevfusion_s600.sh --from-hbir outputs/bevfusion_s600_100/qa
 
    ```bash
    bash scripts/bevfusion_board_demo.sh decode --board-output board_results
-   bash scripts/bevfusion_board_demo.sh visualize
+   bash scripts/bevfusion_board_demo.sh visualize \
+    --predictions /path/to/predictions.npz \
+    --samples /path/to/original_frame
    ```
 
 ## Benchmarking
