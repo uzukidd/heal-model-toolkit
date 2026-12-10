@@ -115,7 +115,7 @@ def run(args):
         os.environ.setdefault("MPLBACKEND", "Agg")
 
     import heal
-    from common import bev_size, class_names, input_size, march, occ3d_seg_class
+    from common import class_names, input_size, march, occ3d_seg_class
     from hat_engine.registry import build_from_registry
     from model import model as model_config
 
@@ -189,17 +189,11 @@ def run(args):
         occupancy=occupancy,
     )
     if args.visualize:
-        from heal.visualize.nuscenes import NuscenesMultitaskViz
-        from heal.visualize.occ import OccViz
+        from bevfusion_visualization import render_bevfusion_preview
 
-        viz = NuscenesMultitaskViz(
-            occ_viz=OccViz(vcs_range=(-40, -40, -1, 40, 40, 5.4), vis_bev_2d=True),
-            bev_size=bev_size, score_thresh=args.score_threshold,
-        )
-        viz(
-            [{"name": name, "img": img} for name, img in zip(args.camera_order, rgb)],
-            [points_cpu], {"bev_det": [det], "occ_det": occupancy},
-            {"lidar2img": lidar2img}, save_path=str(args.output), stage="float",
+        render_bevfusion_preview(
+            args.camera_order, rgb, [points_cpu], det, occupancy, lidar2img,
+            output=args.output, stage="float", score_threshold=args.score_threshold,
         )
     summary = {
         "checkpoint": str(args.checkpoint), "samples": str(args.samples),

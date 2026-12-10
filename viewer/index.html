@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BEVFusion 3D Viewer</title>
+  <link rel="stylesheet" href="viewer.css">
+  <script defer src="predictions.js"></script>
+  <script defer src="scene.js"></script>
+  <script defer src="occupancy.js"></script>
+  <script defer src="viewer.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div><span class="eyebrow">HEAL MODEL TOOLKIT</span><h1>BEVFusion 3D Viewer</h1></div>
+    <span id="source-badge" class="badge">本地文件 · 不上传</span>
+  </header>
+  <main>
+    <section id="host-results" class="toolbar" aria-label="主机预测结果" hidden>
+      <label class="source">主机结果 <select id="host-source" disabled><option value="">选择主机上的预测结果</option></select></label>
+      <button id="host-refresh" type="button">刷新列表</button>
+      <p id="host-status" role="status"></p>
+    </section>
+    <section class="toolbar" aria-label="本机输入文件">
+      <label class="file-button primary">导入本机预测<input id="files" type="file" accept=".npz" multiple></label>
+      <label class="file-button">选择本机目录<input id="folder" type="file" webkitdirectory multiple></label>
+      <label class="source">本机结果 <select id="source" disabled><option value="">选择已导入的结果</option></select></label>
+      <p id="status" role="status">选择 FP32 或 S600 输出的 predictions.npz，可一次导入多个文件。</p>
+    </section>
+    <div class="workspace">
+      <section class="viewport" aria-label="三维检测与占用预测">
+        <canvas id="scene" aria-label="可旋转的三维检测与占用场景"></canvas>
+        <div class="view-tools">
+          <button id="reset" type="button">适应视野</button>
+          <button id="top" type="button">俯视</button>
+          <button id="focus" type="button" disabled>聚焦选中框</button>
+        </div>
+        <div id="empty" class="empty"><strong>在浏览器中查看 3D 检测和占用预测</strong><span>选择或拖入 predictions.npz 开始</span></div>
+        <div id="marker" class="marker" hidden></div>
+        <div class="view-help">
+          <span>左键旋转 · 右键 / Shift + 左键平移 · 滚轮缩放</span>
+          <span><b class="x">X</b> 前 · <b class="y">Y</b> 左 · <b class="z">Z</b> 上 · 单位 m</span>
+        </div>
+      </section>
+      <aside>
+        <section class="panel" aria-label="占用体素与图例">
+          <div class="section-head"><h2>Occupancy 体素</h2><label class="toggle"><input id="show-occ" type="checkbox" checked disabled>显示</label></div>
+          <label class="field">图层 <select id="occ-source" disabled><option value="prediction">预测 · 全网格</option><option value="supervised" disabled>预测 · 有效监督区</option><option value="ground-truth" disabled>Ground Truth · 有效监督区</option></select></label>
+          <p id="occ-gt-status" role="status" hidden></p>
+          <label class="field">语义类别 <select id="occ-category" disabled><option value="">全部占用类别</option></select></label>
+          <label class="field"><span>高度层（<span id="occ-layer-axis">LiDAR Z</span>）</span> <select id="occ-layer" disabled><option value="">全部高度</option></select></label>
+          <p id="occ-status" role="status">导入含 Occupancy 的预测文件后可查看。</p>
+          <details id="occ-legend-panel" class="occ-legend" open hidden>
+            <summary>Occupancy 标签图例</summary>
+            <ul id="occ-legend" aria-label="类别和体素数"></ul>
+          </details>
+        </section>
+        <section class="panel" aria-label="筛选和检测列表">
+          <div class="section-head"><h2>检测框</h2><span id="count" class="badge">0 / 0</span><label class="toggle"><input id="show-boxes" type="checkbox" checked disabled>显示</label></div>
+          <label class="field">类别 <select id="category" disabled><option value="">全部类别</option></select></label>
+          <label class="field slider">最低置信度 <output id="threshold-value" for="threshold">0.00</output><input id="threshold" type="range" min="0" max="1" step="0.01" value="0" disabled></label>
+          <div id="detections" class="detection-list" aria-label="检测列表"></div>
+          <div id="details" class="details" hidden></div>
+        </section>
+        <section class="panel cloud-controls" aria-label="点云参照">
+          <div class="section-head"><h2>点云参照</h2><label class="toggle"><input id="show-cloud" type="checkbox" checked disabled>显示</label></div>
+          <div class="cloud-actions">
+            <label class="file-button">加载点云<input id="cloud" type="file" accept=".bin" disabled></label>
+            <select id="point-dim" aria-label="点云每点列数" disabled><option value="5">5 列</option><option value="4">4 列</option></select>
+          </div>
+          <p id="cloud-status">可选：加载和当前预测同一帧、同一坐标系的 points.bin。</p>
+        </section>
+      </aside>
+    </div>
+  </main>
+</body>
+</html>

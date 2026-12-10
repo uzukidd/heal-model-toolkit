@@ -214,19 +214,16 @@ def visualize(args):
     order = manifest.get("camera_order", DEFAULT_ORDER)
     point_dim = args.point_dim or manifest.get("point_dim", 5)
     load_heal(args.heal_root)
-    from common import bev_size, input_size
-    from heal.visualize.nuscenes import NuscenesMultitaskViz
-    from heal.visualize.occ import OccViz
+    from common import input_size
+    from bevfusion_visualization import render_bevfusion_preview
 
     torch.set_num_threads(4)
     data, rgb, lidar2img = prepare_frame(samples, order, point_dim, "ring", input_size)
-    viz = NuscenesMultitaskViz(occ_viz=OccViz(vis_bev_2d=True), bev_size=bev_size,
-                              score_thresh=args.score_threshold)
-    output = args.output or args.predictions.parent
-    viz([{"name": name, "img": image} for name, image in zip(order, rgb)],
-        data["points"], {"bev_det": [detections], "occ_det": occupancy.astype(np.uint8)},
-        {"lidar2img": lidar2img}, save_path=str(output), stage="board")
-    print(f"Saved preview to {output / viz.result_filename(0, 'board')}")
+    preview = render_bevfusion_preview(
+        order, rgb, data["points"], detections, occupancy, lidar2img,
+        output=args.output or args.predictions.parent, stage="board", score_threshold=args.score_threshold,
+    )
+    print(f"Saved preview to {preview}")
 
 
 def main():
