@@ -120,3 +120,19 @@ patchelf --clear-execstack "$LIB"
 readelf -W -l "$LIB" | grep GNU_STACK  # Expected: RW
 python -c 'import horizon_plugin_pytorch, hbdk4.compiler; print("OK")'
 ```
+
+## Training
+1. Prepare the dataset lmdb as follows:
+
+   ```bash
+   bash ./scripts/pack_vla_occ_lmdb.sh --conda-env heal-toolkit --dataset data/datasets/data0_slice/  --output outputs/data0_slice_lmdb --val-scenes scene_0018 scene_0019 scene_0020 scene_0021
+   ```
+
+2. Launch the training: 
+
+   ```bash
+   bash scripts/train_vla_occ.sh --conda-env heal-toolkit \
+   --lmdb-root outputs/data0_slice_lmdb \
+   --output outputs/data0_slice_train \
+   --epochs 20 --batch-size 1
+   ```

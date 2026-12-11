@@ -224,3 +224,5 @@ __marimo__/
 
 # Generated BEVFusion results
 /outputs/*
+
+data/datasets
