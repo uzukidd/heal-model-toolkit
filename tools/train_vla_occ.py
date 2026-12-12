@@ -4,9 +4,12 @@ import argparse
 from itertools import islice
 import json
 import math
+from pathlib import Path
+import sys
 
 import cv2
 import torch
+import yaml
 from torch.utils.data import DataLoader
 
 from bevfusion_float_demo import ROOT, TASK, demo_path
@@ -22,7 +25,6 @@ def supervision(batch):
 def to_device(batch, device):
     batch["img"] = batch["img"].to(device)
     batch["points"] = [points.to(device) for points in batch["points"]]
-    # BEVFormer consumes lidar2img on CPU via np.asarray.
     meta = batch["seq_meta"][0]
     meta["gt_occ_info"] = {key: value.to(device) for key, value in meta["gt_occ_info"].items()}
     return batch
@@ -118,6 +120,22 @@ def loader(dataset, args, shuffle):
                       num_workers=args.workers, collate_fn=collate_vla_occ)
 
 
+def load_yaml(path):
+    with path.open("r", encoding="utf-8") as stream:
+        config = yaml.safe_load(stream) or {}
+    if not isinstance(config, dict):
+        raise ValueError(f"Training config must be a mapping: {path}")
+    return config
+
+
+def as_path(value, root=ROOT):
+    text = str(value).replace("\\", "/")
+    if len(text) >= 3 and text[1:3] == ":/" and sys.platform.startswith("linux"):
+        text = f"/mnt/{text[0].lower()}/{text[3:]}"
+    path = Path(text).expanduser()
+    return path.resolve() if path.is_absolute() else (root / path).resolve()
+
+
 def run(args):
     device = torch.device(args.device)
     if device.type != "cuda" or not torch.cuda.is_available():
@@ -134,25 +152,56 @@ def run(args):
             or not len(train) or not len(val)
             or set(train.metadata["scenes"]) & set(val.metadata["scenes"])):
         raise ValueError("Training and validation must be nonempty scene-disjoint splits")
-    model = build_model(args.heal_root, train.metadata)
-    train_all = args.from_scratch or args.unfreeze
-    initialization = "random" if args.from_scratch else "pretrained"
-    # Keep each module's own initialization, including intentional constants (e.g. norm layers).
-    transferred = 0 if args.from_scratch else load_pretrained(model, args.checkpoint)
+
+    resume_payload = None
+    if args.resume is not None:
+        resume_path = args.output / "last.pt" if args.resume is True else as_path(args.resume)
+        if not resume_path.is_file():
+            raise FileNotFoundError(f"Resume checkpoint not found: {resume_path}")
+        resume_payload = torch.load(resume_path, map_location="cpu", weights_only=True)
+        metadata = resume_payload["metadata"]
+    else:
+        metadata = train.metadata
+    for key in ("format", "grid", "classes", "camera_order", "point_columns", "image_size_hw"):
+        if metadata[key] != train.metadata[key]:
+            raise ValueError(f"Checkpoint and input LMDB metadata disagree on {key}")
+
+    model = build_model(args.heal_root, metadata)
+    if resume_payload is not None:
+        model.load_state_dict(resume_payload["state_dict"], strict=True)
+        initialization = "resume"
+        transferred = 0
+    else:
+        initialization = "random" if args.from_scratch else "pretrained"
+        transferred = 0 if args.from_scratch else load_pretrained(model, args.checkpoint)
+    train_all = (resume_payload.get("trainable", "all") == "all" if resume_payload is not None
+                 else args.from_scratch or args.unfreeze)
     if not train_all:
         model.requires_grad_(False)
         model.bev_decoders.requires_grad_(True)
     mode = "all" if train_all else "occ_head"
     run_info = {"initialization": initialization, "seed": args.seed,
-                "transferred_tensors": transferred, "trainable": mode}
+                "transferred_tensors": transferred, "trainable": mode,
+                "config": str(args.config)}
     model.to(device)
     optimizer = torch.optim.AdamW((p for p in model.parameters() if p.requires_grad), lr=args.lr)
+    start_epoch = 0
+    history = []
+    if resume_payload is not None:
+        if "optimizer" in resume_payload:
+            optimizer.load_state_dict(resume_payload["optimizer"])
+        start_epoch = int(resume_payload.get("epoch", 0))
+        metrics_path = args.output / "metrics.json"
+        if metrics_path.is_file():
+            history = json.loads(metrics_path.read_text(encoding="utf-8")).get("history", [])
+        print(f"Resuming from epoch {start_epoch}: target total epochs={args.epochs}", flush=True)
+    if args.epochs <= start_epoch:
+        raise ValueError(f"Configured epochs ({args.epochs}) must be greater than resumed epoch ({start_epoch})")
     train_loader, val_loader = loader(train, args, True), loader(val, args, False)
-    args.output.mkdir(parents=True, exist_ok=False)
+    args.output.mkdir(parents=True, exist_ok=args.resume is not None)
     print(f"{device}: train={len(train)}, val={len(val)}, grid={train.occ_shape}, "
           f"init={initialization}, loaded={transferred}, trainable={mode}", flush=True)
-    history = []
-    for epoch in range(1, args.epochs + 1):
+    for epoch in range(start_epoch + 1, args.epochs + 1):
         print(f"Epoch {epoch}/{args.epochs}", flush=True)
         train_metrics = train_epoch(model, train_loader, device, optimizer, args, train_all=train_all)
         val_metrics = evaluate(model, val_loader, device, train.metadata["classes"], args.val_steps)
@@ -173,34 +222,51 @@ def run(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--lmdb-root", type=demo_path, required=True, help="Directory with train_lmdb and val_lmdb")
-    parser.add_argument("--output", type=demo_path, required=True, help="New checkpoint and metric directory")
-    parser.add_argument("--heal-root", type=demo_path, default=ROOT / "Heal")
-    initialization = parser.add_mutually_exclusive_group()
-    initialization.add_argument("--checkpoint", type=demo_path,
-                                help="Pretrained multitask FP32 weights (default: bundled checkpoint)")
-    initialization.add_argument("--from-scratch", action="store_true",
-                                help="Skip checkpoint loading and train all modules from fresh initialization")
-    parser.add_argument("--device", default="cuda:0")
-    parser.add_argument("--epochs", type=int, default=1)
-    parser.add_argument("--batch-size", type=int, default=1)
-    parser.add_argument("--workers", type=int, default=0)
-    parser.add_argument("--train-steps", type=int, help="Limit training batches per epoch for smoke tests")
-    parser.add_argument("--val-steps", type=int, help="Limit validation batches per epoch for smoke tests")
-    parser.add_argument("--lr", type=float, default=1e-4)
-    parser.add_argument("--log-interval", type=int, default=20)
-    parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--unfreeze", action="store_true",
-                        help="Fine-tune all modules with pretrained weights (implied by --from-scratch)")
-    args = parser.parse_args()
-    if not args.from_scratch and args.checkpoint is None:
+    parser.add_argument("--config", type=demo_path, default=ROOT / "configs" / "vla_occ_train.yaml")
+    parser.add_argument("--lmdb-root", type=demo_path)
+    parser.add_argument("--output", type=demo_path)
+    parser.add_argument("--heal-root", type=demo_path)
+    parser.add_argument("--checkpoint", type=demo_path)
+    parser.add_argument("--resume", nargs="?", const=True, default=None, metavar="CHECKPOINT",
+                        help="Resume from output/last.pt, or from a specified checkpoint")
+    parser.add_argument("--from-scratch", action=argparse.BooleanOptionalAction, default=None)
+    parser.add_argument("--unfreeze", action=argparse.BooleanOptionalAction, default=None)
+    parser.add_argument("--device")
+    parser.add_argument("--epochs", type=int)
+    parser.add_argument("--batch-size", type=int)
+    parser.add_argument("--workers", type=int)
+    parser.add_argument("--train-steps", type=int)
+    parser.add_argument("--val-steps", type=int)
+    parser.add_argument("--lr", type=float)
+    parser.add_argument("--log-interval", type=int)
+    parser.add_argument("--seed", type=int)
+    cli = parser.parse_args()
+    config_path = cli.config if cli.config.is_absolute() else (ROOT / cli.config).resolve()
+    config = load_yaml(config_path)
+    config["config"] = config_path
+    for name, value in vars(cli).items():
+        if name != "config" and value is not None:
+            config[name.replace("-", "_")] = value
+    required = ("lmdb_root", "output")
+    if any(config.get(key) is None for key in required):
+        parser.error("config must define lmdb_root and output")
+    args = argparse.Namespace(**config)
+    for key in ("lmdb_root", "output", "heal_root", "checkpoint"):
+        if getattr(args, key, None) is not None:
+            setattr(args, key, as_path(getattr(args, key)))
+    args.config = config_path
+    if args.resume is not None and args.resume is not True:
+        args.resume = as_path(args.resume)
+    if not args.from_scratch and args.checkpoint is None and args.resume is None:
         args.checkpoint = ROOT / TASK / "float-checkpoint-last.pth.tar"
     sizes = [args.epochs, args.batch_size, args.log_interval]
     sizes += [n for n in (args.train_steps, args.val_steps) if n is not None]
     if min(sizes) < 1 or args.workers < 0 or not math.isfinite(args.lr) or args.lr <= 0:
         parser.error("Require positive epochs, batch size, limits and LR, and nonnegative workers")
-    if args.output.exists() or args.output.is_relative_to(args.lmdb_root):
-        parser.error("Choose a new output directory outside the LMDB")
+    if args.output.is_relative_to(args.lmdb_root):
+        parser.error("Choose an output directory outside the LMDB")
+    if args.resume is None and args.output.exists():
+        parser.error("Output directory already exists; use --resume to continue it")
     run(args)
 
 

@@ -295,6 +295,7 @@
     ++cloudRequest;
     if (current) current.detections = undefined;
     current = currentOcc = groundTruth = supervisedPrediction = selected = undefined;
+    syncNavigation();
     $('empty').hidden = true;
     $('threshold').value = '0';
     $('category').replaceChildren(new Option('全部类别', ''));
@@ -325,6 +326,7 @@
       filters();
       setupOcc(occupancy, occupancyError, groundTruthError);
       reset();
+      syncNavigation();
       status(`${entry.title} · ${detections.length} 个已保存的框 · 筛选不会恢复导出时丢弃的框`);
       if (entry.cloud) loadCloud(entry, entry.cloud.file, entry.cloud.dim);
     } catch (error) {
@@ -336,6 +338,62 @@
         $('empty').hidden = false;
       }
     }
+  }
+
+  function groupedEntry(path) {
+    const normalized = String(path).replaceAll('\\\\', '/');
+    const match = /^(.*?)(?:^|\/)([^/]+)\/frame_(\d+)\/predictions\.npz$/i.exec(normalized);
+    if (!match) return null;
+    const scene = match[2], frame = Number(match[3]);
+    const prefix = normalized.slice(0, normalized.lastIndexOf(`/frame_${match[3]}/`));
+    return {group: prefix || scene, scene, frame};
+  }
+
+  function addGroupedOptions(select, records, placeholder) {
+    const groups = new Map(), loose = [];
+    for (const record of records) {
+      const parsed = groupedEntry(record.path);
+      if (!parsed) { loose.push(record); continue; }
+      Object.assign(record.entry, parsed);
+      if (!groups.has(parsed.group)) groups.set(parsed.group, []);
+      groups.get(parsed.group).push(record);
+    }
+    const options = document.createDocumentFragment();
+    options.append(new Option(placeholder, ''));
+    for (const record of loose) options.append(new Option(record.title, record.value));
+    for (const [name, members] of [...groups].sort(([a], [b]) => a.localeCompare(b))) {
+      members.sort((a, b) => a.entry.frame - b.entry.frame || a.path.localeCompare(b.path));
+      const group = document.createElement('optgroup');
+      group.label = name;
+      for (const record of members) {
+        record.entry.groupEntries = members.map(item => item.entry);
+        group.append(new Option(`frame_${record.entry.frame}`, record.value));
+      }
+      options.append(group);
+    }
+    select.replaceChildren(options);
+  }
+
+  function syncNavigation() {
+    const hostActive = !!current?.hostId;
+    const entry = current;
+    const members = entry?.groupEntries;
+    const index = members?.indexOf(entry) ?? -1;
+    const prefix = hostActive ? 'host' : 'local';
+    $(`${prefix}-prev`).disabled = index <= 0;
+    $(`${prefix}-next`).disabled = !members || index < 0 || index >= members.length - 1;
+    const other = hostActive ? 'local' : 'host';
+    $(`${other}-prev`).disabled = $(`${other}-next`).disabled = true;
+  }
+
+  function stepSelection(selectId, direction) {
+    const select = $(selectId), entry = selectId === 'host-source'
+      ? hostEntries.get(select.value) : entries[Number(select.value)];
+    if (!entry?.groupEntries) return;
+    const at = entry.groupEntries.indexOf(entry), next = entry.groupEntries[at + direction];
+    if (!next) return;
+    select.value = String(selectId === 'host-source' ? next.hostId : entries.indexOf(next));
+    select.dispatchEvent(new Event('change'));
   }
 
   async function refreshHostResults() {
@@ -351,19 +409,24 @@
         throw new Error('主机返回了无效的文件列表。');
       }
       const previous = select.value;
-      const options = document.createDocumentFragment();
-      options.append(new Option('选择主机上的预测结果', ''));
       for (const {id, label} of results) {
-        if (!hostEntries.has(id)) hostEntries.set(id, {hostId: id, title: `主机 · ${label}`});
-        options.append(new Option(label, id));
+        const entry = hostEntries.get(id) ?? {hostId: id, title: `主机 · ${label}`};
+        entry.hostId = id;
+        entry.title = `主机 · ${label}`;
+        entry.path = label;
+        entry.groupEntries = undefined;
+        hostEntries.set(id, entry);
       }
-      // Preserve attached point clouds for entries still present in the catalog.
       const ids = new Set(results.map(({id}) => id));
+      if (current?.hostId && !ids.has(current.hostId)) current.groupEntries = undefined;
       for (const id of hostEntries.keys()) if (!ids.has(id)) hostEntries.delete(id);
-      select.replaceChildren(options);
+      addGroupedOptions(select, results.map(({id, label}) => ({
+        value: id, title: label, path: label, entry: hostEntries.get(id),
+      })), '选择主机上的预测结果');
       select.value = ids.has(previous) ? previous : '';
       select.disabled = !results.length;
-      status(results.length ? `主机共享了 ${results.length} 个预测结果。新增结果后可刷新列表。`
+      syncNavigation();
+      status(results.length ? `主机共享了 ${results.length} 个预测结果。按场景分组，帧可逐个浏览。`
         : '主机共享目录里没有可读取的 predictions.npz。', false, hint);
     } catch (error) {
       status(`无法读取主机结果列表：${error.message}`, true, hint);
@@ -384,14 +447,14 @@
       return;
     }
     const first = entries.length;
-    const options = document.createDocumentFragment();
     for (const file of accepted) {
       const path = file.webkitRelativePath || file.name;
       const index = entries.length, title = `${index + 1} · ${path}`;
-      entries.push({file, title});
-      options.append(new Option(title, String(index)));
+      entries.push({file, title, path});
     }
-    $('source').append(options);
+    addGroupedOptions($('source'), entries.map((entry, index) => ({
+      value: String(index), title: entry.title, path: entry.path, entry,
+    })), '选择已导入的结果');
     $('source').disabled = false;
     $('source').value = String(first);
     openLocal(first);
@@ -411,6 +474,10 @@
     openEntry(entry);
   });
   $('host-refresh').addEventListener('click', refreshHostResults);
+  $('host-prev').addEventListener('click', () => stepSelection('host-source', -1));
+  $('host-next').addEventListener('click', () => stepSelection('host-source', 1));
+  $('local-prev').addEventListener('click', () => stepSelection('source', -1));
+  $('local-next').addEventListener('click', () => stepSelection('source', 1));
   if (location.protocol === 'http:' || location.protocol === 'https:') {
     $('host-results').hidden = false;
     $('source-badge').textContent = '主机共享 · 浏览器渲染';

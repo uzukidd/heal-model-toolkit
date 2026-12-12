@@ -18,6 +18,8 @@
   <main>
     <section id="host-results" class="toolbar" aria-label="主机预测结果" hidden>
       <label class="source">主机结果 <select id="host-source" disabled><option value="">选择主机上的预测结果</option></select></label>
+      <button id="host-prev" type="button" disabled>上一帧</button>
+      <button id="host-next" type="button" disabled>下一帧</button>
       <button id="host-refresh" type="button">刷新列表</button>
       <p id="host-status" role="status"></p>
     </section>
@@ -25,6 +27,8 @@
       <label class="file-button primary">导入本机预测<input id="files" type="file" accept=".npz" multiple></label>
       <label class="file-button">选择本机目录<input id="folder" type="file" webkitdirectory multiple></label>
       <label class="source">本机结果 <select id="source" disabled><option value="">选择已导入的结果</option></select></label>
+      <button id="local-prev" type="button" disabled>上一帧</button>
+      <button id="local-next" type="button" disabled>下一帧</button>
       <p id="status" role="status">选择 FP32 或 S600 输出的 predictions.npz，可一次导入多个文件。</p>
     </section>
     <div class="workspace">

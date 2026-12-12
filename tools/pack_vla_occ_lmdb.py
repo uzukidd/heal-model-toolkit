@@ -172,6 +172,9 @@ def pack_export(root, output, val_scenes, limit, image_size, map_size):
             scenes = sorted({scene for scene, _, _ in frames})
             metadata = {
                 "format": PACK_FORMAT, "split": split, "scenes": scenes,
+                "frame_index": [{"scene_id": scene, "sample_token": token,
+                                 "timestamp_ns": int(frame["timestamp_ns"])}
+                                for scene, token, frame in frames],
                 "grid": grid, "classes": classes, "camera_order": CAMERA_ORDER,
                 "point_columns": POINT_COLUMNS, "image_size_hw": image_size,
                 "time_lag_reference": "sample_timestamp_ns",

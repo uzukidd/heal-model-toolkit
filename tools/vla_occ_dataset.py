@@ -76,6 +76,21 @@ class VlaOccDataset(Dataset):
     def __getstate__(self):
         return {**self.__dict__, "_env": None, "_pid": None}
 
+    def sample_info(self, index):
+        """Read scene/token metadata without decoding images, points, or Occupancy labels."""
+        index = operator.index(index)
+        if index < 0:
+            index += len(self)
+        if not 0 <= index < len(self):
+            raise IndexError(index)
+        with self._reader().begin() as txn:
+            payload = txn.get(str(index).encode("ascii"))
+        if payload is None:
+            raise ValueError(f"Missing record {index} in {self.data_path}")
+        row = msgpack.unpackb(payload, raw=False)
+        return {"scene": row["scene_id"], "sample_token": row["sample_token"],
+                "timestamp_ns": row["timestamp_ns"]}
+
     def __getitem__(self, index):
         import cv2
         from horizon_plugin_pytorch.nn.functional import bgr_to_yuv444
